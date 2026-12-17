@@ -102,36 +102,52 @@ def test_mama_g_maternal_encounters_geo_rolled_back_probe():
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    """
-                    INSERT INTO mama_g.maternal_encounters_geo (
-                        encounter_id,
-                        facility_id,
-                        acuity,
-                        geom,
-                        metadata
+                        """
+                        INSERT INTO mama_g.maternal_encounters_geo (
+                            encounter_id,
+                            tenant_id,
+                            pack_id,
+                            risk_tier,
+                            lga,
+                            patient_geom,
+                            nearest_emonc_id,
+                            flood_disruption
+                        )
+                        VALUES (
+                            %s,
+                            %s,
+                            %s,
+                            %s,
+                            %s,
+                            ST_SetSRID(ST_MakePoint(%s, %s), 4326),
+                            %s,
+                            %s
+                        )
+                        RETURNING encounter_id
+                        """,
+                        (
+                            probe_encounter_id,
+                            "aksmoh_prod",
+                            "ng_ak_v1",
+                            "AMBER",
+                            "UYO",
+                            7.9266,
+                            5.0377,
+                            "AK_UYO_UUTH_01",
+                            False,
+                        ),
                     )
-                    VALUES (
-                        %s,
-                        'AK_UYO_UUTH_01',
-                        'AMBER',
-                        ST_SetSRID(ST_MakePoint(7.9266, 5.0377), 4326)::geography,
-                        %s::jsonb
-                    )
-                    RETURNING encounter_id
-                    """,
-                    (probe_encounter_id, probe_metadata),
-                )
                 inserted = cur.fetchone()
                 assert inserted is not None and inserted[0] == probe_encounter_id
 
                 cur.execute(
-                    """
-                    SELECT metadata->>'data_pack'
-                    FROM mama_g.maternal_encounters_geo
-                    WHERE encounter_id = %s
-                    """,
-                    (probe_encounter_id,),
-                )
+                        """
+                        SELECT tenant_id, pack_id, risk_tier, nearest_emonc_id, flood_disruption
+                        FROM mama_g.maternal_encounters_geo
+                        WHERE encounter_id = %s
+                        """,
+                        (probe_encounter_id,),
+                    )
                 fetched = cur.fetchone()
                 assert fetched is not None and fetched[0] == "aksmoh_prod"
         finally:
