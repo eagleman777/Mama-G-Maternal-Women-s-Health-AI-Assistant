@@ -155,3 +155,108 @@ def assess_triage(
         localized_symptoms=localized_symptoms,
         nearest_facility=nearest_facility,
     )
+
+import math
+import os
+from typing import Any, Dict, List, Optional
+
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r_km = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = math.sin(dlat / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlon / 2) ** 2
+    return round(2 * r_km * math.atan2(math.sqrt(a), math.sqrt(1 - a)), 2)
+
+
+def _query_postgis_nearest_facility(
+    lat: float,
+    lon: float,
+    tenant_id: str,
+    require_emonc: bool = False,
+) -> Optional[Dict[str, Any]]:
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if not database_url:
+        return None
+
+    try:
+        import psycopg  # type: ignore
+    except ImportError:
+        return None
+
+    sql = """
+        SELECT
+            facility_id,
+            name,
+            tier,
+            emonc_ready,
+            lga,
+            ROUND(
+                (ST_Distance(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography) / 1000.0)::numeric,
+                2
+            ) AS distance_km
+        FROM mama_g.health_facilities
+        WHERE tenant_id = %s
+          AND (%s = FALSE OR emonc_ready = TRUE)
+        ORDER BY geom <-> ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography
+        LIMIT 1;
+    """
+
+    try:
+        with psycopg.connect(database_url, connect_timeout=3) as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (lon, lat, tenant_id, require_emonc, lon, lat))
+                row = cur.fetchone()
+                if not row:
+                    return None
+                return {
+                    "facility_id": row[0],
+                    "name": row[1],
+                    "tier": int(row[2]),
+                    "emonc_ready": bool(row[3]),
+                    "lga": row[4],
+                    "distance_km": float(row[5]),
+                    "source": "postgis_mama_g",
+                }
+    except Exception:
+        return None
+
+
+def resolve_nearest_facility(
+    lat: float,
+    lon: float,
+    tenant_id: str,
+    facilities: List[Dict[str, Any]],
+    require_emonc: bool = False,
+) -> Optional[Dict[str, Any]]:
+    pg_match = _query_postgis_nearest_facility(
+        lat=lat,
+        lon=lon,
+        tenant_id=tenant_id,
+        require_emonc=require_emonc,
+    )
+    if pg_match:
+        return pg_match
+
+    candidates = [
+        f for f in facilities if (not require_emonc or bool(f.get("emonc_ready")))
+    ]
+    if not candidates:
+        return None
+
+    best = min(
+        candidates,
+        key=lambda f: haversine_km(lat, lon, float(f["lat"]), float(f["lon"])),
+    )
+    dist = haversine_km(lat, lon, float(best["lat"]), float(best["lon"]))
+    return {
+        "facility_id": best["facility_id"],
+        "name": best["name"],
+        "tier": best["tier"],
+        "emonc_ready": bool(best.get("emonc_ready")),
+        "lga": best["lga"],
+        "sms_dispatch_number": best.get("sms_dispatch_number"),
+        "distance_km": dist,
+        "source": "haversine_pack_fallback",
+    }

@@ -12,3 +12,6 @@ data/secret.salt
 *.db
 *.db-wal
 *.db-shm
+
+__pycache__/
+*.pyc
