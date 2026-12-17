@@ -260,3 +260,170 @@ def resolve_nearest_facility(
         "distance_km": dist,
         "source": "haversine_pack_fallback",
     }
+
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+import random
+import time
+from typing import Any, Callable
+
+import httpx
+
+
+@dataclass(frozen=True)
+class EscalationResult:
+    status: str  # "dry_run" | "sent" | "deduplicated" | "failed"
+    channel: str  # "sms" | "ussd"
+    idempotency_key: str
+    attempts: int
+    provider_message_id: str | None = None
+    error: str | None = None
+
+
+def is_alert_dry_run() -> bool:
+    raw = os.getenv("ALERT_DRY_RUN", "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def build_escalation_idempotency_key(
+    *,
+    data_pack: str,
+    encounter_id: str,
+    facility_id: str,
+    channel: str,
+    recipient: str,
+    acuity: str,
+) -> str:
+    canonical = json.dumps(
+        {
+            "data_pack": data_pack,
+            "encounter_id": encounter_id,
+            "facility_id": facility_id,
+            "channel": channel.lower(),
+            "recipient": recipient.strip(),
+            "acuity": acuity.upper(),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
+
+
+def _is_retryable_status(status_code: int) -> bool:
+    return status_code == 429 or status_code >= 500
+
+
+def dispatch_infobip_escalation(
+    *,
+    channel: str,
+    recipient: str,
+    message: str,
+    encounter_id: str,
+    facility_id: str,
+    acuity: str,
+    data_pack: str = "aksmoh_prod",
+    seen_keys: set[str] | None = None,
+    send_fn: Callable[[str, str, str, str, float], dict[str, Any]] | None = None,
+    timeout_seconds: float = 5.0,
+    max_attempts: int = 3,
+    base_backoff_seconds: float = 0.5,
+) -> EscalationResult:
+    channel_norm = channel.lower()
+    idem_key = build_escalation_idempotency_key(
+        data_pack=data_pack,
+        encounter_id=encounter_id,
+        facility_id=facility_id,
+        channel=channel_norm,
+        recipient=recipient,
+        acuity=acuity,
+    )
+
+    if seen_keys is not None and idem_key in seen_keys:
+        return EscalationResult(
+            status="deduplicated",
+            channel=channel_norm,
+            idempotency_key=idem_key,
+            attempts=0,
+        )
+
+    if is_alert_dry_run():
+        if seen_keys is not None:
+            seen_keys.add(idem_key)
+        return EscalationResult(
+            status="dry_run",
+            channel=channel_norm,
+            idempotency_key=idem_key,
+            attempts=0,
+            provider_message_id=f"dry-{idem_key[:12]}",
+        )
+
+    sender = send_fn or _default_infobip_post
+    last_error: str | None = None
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            payload = sender(channel_norm, recipient, message, idem_key, timeout_seconds)
+            if seen_keys is not None:
+                seen_keys.add(idem_key)
+            return EscalationResult(
+                status="sent",
+                channel=channel_norm,
+                idempotency_key=idem_key,
+                attempts=attempt,
+                provider_message_id=str(payload.get("messageId") or idem_key[:12]),
+            )
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            last_error = f"http_{code}"
+            if not _is_retryable_status(code) or attempt == max_attempts:
+                break
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_error = type(exc).__name__
+            if attempt == max_attempts:
+                break
+
+        sleep_for = base_backoff_seconds * (2 ** (attempt - 1)) + random.uniform(0.0, 0.25)
+        time.sleep(sleep_for)
+
+    return EscalationResult(
+        status="failed",
+        channel=channel_norm,
+        idempotency_key=idem_key,
+        attempts=max_attempts,
+        error=last_error,
+    )
+
+
+def _default_infobip_post(
+    channel: str,
+    recipient: str,
+    message: str,
+    idempotency_key: str,
+    timeout_seconds: float,
+) -> dict[str, Any]:
+    base_url = os.environ["INFOBIP_BASE_URL"].rstrip("/")
+    api_key = os.environ["INFOBIP_API_KEY"]
+    sender_id = os.getenv("INFOBIP_SMS_FROM", "MamaG_AK")
+
+    endpoint = "/sms/2/text/advanced" if channel == "sms" else "/ussd/1/session"
+    headers = {
+        "Authorization": f"App {api_key}",
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotency_key,
+    }
+    body = (
+        {
+            "messages": [
+                {"from": sender_id, "destinations": [{"to": recipient}], "text": message}
+            ]
+        }
+        if channel == "sms"
+        else {"to": recipient, "text": message, "sessionId": idempotency_key}
+    )
+
+    with httpx.Client(timeout=httpx.Timeout(timeout_seconds)) as client:
+        resp = client.post(f"{base_url}{endpoint}", headers=headers, json=body)
+        resp.raise_for_status()
+        return resp.json() if resp.content else {}
