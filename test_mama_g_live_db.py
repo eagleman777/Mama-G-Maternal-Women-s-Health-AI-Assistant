@@ -1,4 +1,5 @@
-﻿import os
+﻿import json
+import os
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import pytest
 
@@ -81,3 +82,69 @@ def test_mama_g_schema_objects_and_aksmoh_facilities():
             row = cur.fetchone()
             assert row is not None, "Expected AK_UYO_UUTH_01 in mama_g.health_facilities"
             assert row[1] is True
+
+
+@pytest.mark.skipif(not (LIVE_ENABLED and RAW_DATABASE_URL), reason=skip_reason)
+def test_mama_g_maternal_encounters_geo_rolled_back_probe():
+    psycopg = pytest.importorskip("psycopg")
+    dsn = _normalize_supabase_url(RAW_DATABASE_URL)
+
+    probe_encounter_id = "probe_aksmoh_prod_smoke_001"
+    probe_metadata = json.dumps(
+        {
+            "data_pack": "aksmoh_prod",
+            "pack_version": "ng_ak_v1",
+            "synthetic_probe": True,
+        }
+    )
+
+    with psycopg.connect(dsn, connect_timeout=10, autocommit=False) as conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO mama_g.maternal_encounters_geo (
+                        encounter_id,
+                        facility_id,
+                        acuity,
+                        geom,
+                        metadata
+                    )
+                    VALUES (
+                        %s,
+                        'AK_UYO_UUTH_01',
+                        'AMBER',
+                        ST_SetSRID(ST_MakePoint(7.9266, 5.0377), 4326)::geography,
+                        %s::jsonb
+                    )
+                    RETURNING encounter_id
+                    """,
+                    (probe_encounter_id, probe_metadata),
+                )
+                inserted = cur.fetchone()
+                assert inserted is not None and inserted[0] == probe_encounter_id
+
+                cur.execute(
+                    """
+                    SELECT metadata->>'data_pack'
+                    FROM mama_g.maternal_encounters_geo
+                    WHERE encounter_id = %s
+                    """,
+                    (probe_encounter_id,),
+                )
+                fetched = cur.fetchone()
+                assert fetched is not None and fetched[0] == "aksmoh_prod"
+        finally:
+            conn.rollback()
+
+        # Confirm rollback removed the synthetic row on the same connection.
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT 1
+                FROM mama_g.maternal_encounters_geo
+                WHERE encounter_id = %s
+                """,
+                (probe_encounter_id,),
+            )
+            assert cur.fetchone() is None
