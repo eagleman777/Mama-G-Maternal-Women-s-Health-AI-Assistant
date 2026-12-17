@@ -427,3 +427,120 @@ def _default_infobip_post(
         resp = client.post(f"{base_url}{endpoint}", headers=headers, json=body)
         resp.raise_for_status()
         return resp.json() if resp.content else {}
+
+from dataclasses import dataclass
+import re
+from typing import Mapping
+
+
+@dataclass(frozen=True)
+class OnCallDutyTarget:
+    facility_id: str
+    zone: str
+    env_var: str | None
+    recipient: str | None
+
+
+FACILITY_DUTY_ENV_MAP: dict[str, tuple[str, str]] = {
+    "AK_UYO_UUTH_01": ("UYO", "MIDWIFE_ONCALL_UYO"),
+    "AK_UYO_PHC_01": ("UYO", "MIDWIFE_ONCALL_UYO"),
+    "AK_IBENO_GH_01": ("IBENO", "MIDWIFE_ONCALL_IBENO"),
+    "AK_MBO_GH_01": ("MBO", "MIDWIFE_ONCALL_MBO"),
+}
+
+ZONE_PREFIX_ENV_MAP: tuple[tuple[str, str, str], ...] = (
+    ("AK_UYO_", "UYO", "MIDWIFE_ONCALL_UYO"),
+    ("AK_IBENO_", "IBENO", "MIDWIFE_ONCALL_IBENO"),
+    ("AK_MBO_", "MBO", "MIDWIFE_ONCALL_MBO"),
+)
+
+
+def _normalize_ng_recipient(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = re.sub(r"[\s\-()]", "", raw.strip())
+    if not cleaned:
+        return None
+    if cleaned.startswith("+"):
+        return cleaned
+    if cleaned.startswith("234"):
+        return f"+{cleaned}"
+    if cleaned.startswith("0") and len(cleaned) == 11:
+        return f"+234{cleaned[1:]}"
+    return cleaned
+
+
+def resolve_oncall_duty_target(
+    facility_id: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    fallback_recipient: str | None = None,
+) -> OnCallDutyTarget:
+    source = env if env is not None else os.environ
+    facility_key = facility_id.strip().upper()
+
+    zone = "UNMAPPED"
+    env_var: str | None = None
+
+    if facility_key in FACILITY_DUTY_ENV_MAP:
+        zone, env_var = FACILITY_DUTY_ENV_MAP[facility_key]
+    else:
+        for prefix, mapped_zone, mapped_env in ZONE_PREFIX_ENV_MAP:
+            if facility_key.startswith(prefix):
+                zone = mapped_zone
+                env_var = mapped_env
+                break
+
+    raw_number = source.get(env_var) if env_var else None
+    recipient = _normalize_ng_recipient(raw_number) or _normalize_ng_recipient(fallback_recipient)
+
+    return OnCallDutyTarget(
+        facility_id=facility_key,
+        zone=zone,
+        env_var=env_var,
+        recipient=recipient,
+    )
+
+
+def escalate_encounter_to_oncall(
+    *,
+    channel: str,
+    message: str,
+    encounter_id: str,
+    facility_id: str,
+    acuity: str,
+    data_pack: str = "aksmoh_prod",
+    fallback_recipient: str | None = None,
+    seen_keys: set[str] | None = None,
+) -> EscalationResult:
+    target = resolve_oncall_duty_target(
+        facility_id,
+        fallback_recipient=fallback_recipient,
+    )
+    if not target.recipient:
+        idem_key = build_escalation_idempotency_key(
+            data_pack=data_pack,
+            encounter_id=encounter_id,
+            facility_id=target.facility_id,
+            channel=channel,
+            recipient="UNCONFIGURED_ONCALL",
+            acuity=acuity,
+        )
+        return EscalationResult(
+            status="failed",
+            channel=channel.lower(),
+            idempotency_key=idem_key,
+            attempts=0,
+            error=f"missing_oncall_recipient:{target.env_var or target.facility_id}",
+        )
+
+    return dispatch_infobip_escalation(
+        channel=channel,
+        recipient=target.recipient,
+        message=message,
+        encounter_id=encounter_id,
+        facility_id=target.facility_id,
+        acuity=acuity,
+        data_pack=data_pack,
+        seen_keys=seen_keys,
+    )
