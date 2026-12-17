@@ -31,14 +31,15 @@ jobs:
         with:
           python-version: "3.11"
 
+          cache: "pip"
+          cache-dependency-path: requirements.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           if [ -f requirements.txt ]; then
             pip install -r requirements.txt
           fi
-          pip install pytest httpx fastapi
-
+          python -m pip install -r requirements.txt
       - name: Syntax check triage_router.py
         run: python -m py_compile triage_router.py
 
@@ -63,6 +64,8 @@ jobs:
         with:
           python-version: "3.11"
 
+          cache: "pip"
+          cache-dependency-path: requirements.txt
       - name: Install psycopg
         run: |
           python -m pip install --upgrade pip
