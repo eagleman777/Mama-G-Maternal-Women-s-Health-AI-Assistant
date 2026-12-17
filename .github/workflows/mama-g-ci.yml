@@ -37,7 +37,7 @@ jobs:
           if [ -f requirements.txt ]; then
             pip install -r requirements.txt
           fi
-          pip install pytest httpx
+          pip install pytest httpx fastapi
 
       - name: Syntax check triage_router.py
         run: python -m py_compile triage_router.py
