@@ -1,0 +1,16 @@
+﻿{
+  "schema_version": "1.0.0",
+  "symptoms": [
+    { "id": "SX_HEAVY_BLEEDING", "category": "obstetric_hemorrhage", "severity_weight": 100, "immediate_escalate": true },
+    { "id": "SX_CONVULSIONS", "category": "eclampsia", "severity_weight": 100, "immediate_escalate": true },
+    { "id": "SX_SEVERE_HEADACHE_BLURRED_VISION", "category": "preeclampsia", "severity_weight": 80, "immediate_escalate": true },
+    { "id": "SX_HIGH_FEVER_CHILLS", "category": "sepsis_or_malaria", "severity_weight": 60, "immediate_escalate": false },
+    { "id": "SX_REDUCED_FETAL_MOVEMENT", "category": "fetal_distress", "severity_weight": 75, "immediate_escalate": true },
+    { "id": "SX_EXTREME_FATIGUE_PALLOR", "category": "severe_anemia", "severity_weight": 55, "immediate_escalate": false }
+  ],
+  "risk_tiers": {
+    "GREEN": { "min_score": 0, "max_score": 29, "action": "routine_anc_follow_up" },
+    "AMBER": { "min_score": 30, "max_score": 69, "action": "refer_to_phc_within_24h" },
+    "RED":   { "min_score": 70, "max_score": 1000, "action": "emergency_emonc_referral_now" }
+  }
+}

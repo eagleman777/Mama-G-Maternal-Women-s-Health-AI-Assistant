@@ -20,6 +20,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Column, DateTime, Float, Integer, String, Text, create_engine
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
+from pack_loader import load_all_packs
+from triage_router import router as triage_router
+
 from mamag_emergency_alert_service import (
     MamaGEmergencyAlertService,
     MamaGEmergencyConfig,
@@ -75,6 +78,7 @@ async def lifespan(_app: FastAPI):
     global emergency_alert_service
     initialize_emergency_env(fail_fast=False)
     emergency_alert_service = MamaGEmergencyAlertService()
+    load_all_packs()
     yield
 
 
@@ -88,6 +92,8 @@ app = FastAPI(
     ),
     lifespan=lifespan,
 )
+
+app.include_router(triage_router)
 
 
 def get_db():

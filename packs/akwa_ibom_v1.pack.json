@@ -1,0 +1,84 @@
+﻿{
+  "pack_id": "ng_ak_v1",
+  "tenant_id": "aksmoh_prod",
+  "region": "Akwa Ibom State, Nigeria",
+  "default_locale": "en-NG",
+  "supported_locales": ["en-NG", "pcm-NG", "ibb-NG", "anq-NG", "oro-NG", "ibn-NG"],
+  "locale_mappings": {
+    "SX_HEAVY_BLEEDING": {
+      "en-NG": "Heavy vaginal bleeding",
+      "pcm-NG": "Blood wey dey comot plenty",
+      "ibb-NG": "Iyip emi ewọrọde ekpri ekpri (verify with native CHEW)",
+      "sms_short_code": "HBLD"
+    },
+    "SX_CONVULSIONS": {
+      "en-NG": "Convulsions or seizures",
+      "pcm-NG": "Body dey shake / e dey fit",
+      "ibb-NG": "Ubak / Enyek (verify with native CHEW)",
+      "sms_short_code": "CONV"
+    },
+    "SX_SEVERE_HEADACHE_BLURRED_VISION": {
+      "en-NG": "Severe headache with blurred vision",
+      "pcm-NG": "Head dey pain well well plus eye dey blur",
+      "ibb-NG": "Ibuot ubiak (verify with native CHEW)",
+      "sms_short_code": "PECL"
+    },
+    "SX_HIGH_FEVER_CHILLS": {
+      "en-NG": "High fever and chills",
+      "pcm-NG": "Body hot well well plus cold dey catch am",
+      "ibb-NG": "Udọñọ ufiop idem (verify with native CHEW)",
+      "sms_short_code": "FEVR"
+    },
+    "SX_REDUCED_FETAL_MOVEMENT": {
+      "en-NG": "Reduced baby movement",
+      "pcm-NG": "Pikin no dey move well for belle",
+      "ibb-NG": "Eyịn isan̄ake (verify with native CHEW)",
+      "sms_short_code": "RFMV"
+    },
+    "SX_EXTREME_FATIGUE_PALLOR": {
+      "en-NG": "Extreme weakness or pale palms",
+      "pcm-NG": "Body weak well well, hand white",
+      "ibb-NG": "Idem emem (verify with native CHEW)",
+      "sms_short_code": "ANEM"
+    }
+  },
+  "sla_rules": {
+    "RED": {
+      "ack_timeout_minutes": 15,
+      "fallback_channel": "infobip_sms_ussd",
+      "escalate_to_tier": 3
+    },
+    "AMBER": {
+      "ack_timeout_minutes": 180,
+      "fallback_channel": "sms",
+      "escalate_to_tier": 2
+    },
+    "GREEN": {
+      "ack_timeout_minutes": 1440,
+      "fallback_channel": "none",
+      "escalate_to_tier": 1
+    }
+  },
+  "facilities": [
+    {
+      "facility_id": "AK_UYO_PHC_01",
+      "name": "Uyo Urban PHC",
+      "tier": 2,
+      "emonc_ready": false,
+      "lga": "Uyo",
+      "lat": 5.0333,
+      "lng": 7.9333,
+      "sms_dispatch_number": "+2340000000001"
+    },
+    {
+      "facility_id": "AK_UYO_UUTH_01",
+      "name": "University of Uyo Teaching Hospital (Tertiary)",
+      "tier": 4,
+      "emonc_ready": true,
+      "lga": "Uyo",
+      "lat": 5.0085,
+      "lng": 7.9432,
+      "sms_dispatch_number": "+2340000000002"
+    }
+  ]
+}
