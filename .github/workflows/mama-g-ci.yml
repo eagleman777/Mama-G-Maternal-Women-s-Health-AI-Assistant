@@ -39,7 +39,6 @@ jobs:
           if [ -f requirements.txt ]; then
             pip install -r requirements.txt
           fi
-          python -m pip install -r requirements.txt
       - name: Syntax check triage_router.py
         run: python -m py_compile triage_router.py
 
