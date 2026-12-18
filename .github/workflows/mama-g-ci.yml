@@ -45,7 +45,7 @@ jobs:
       - name: Run offline smoke suite (live_db excluded)
         env:
           ALERT_DRY_RUN: "1"
-        run: python -m pytest test_triage_router_smoke.py -m "not live_db" -v
+        run: python -m pytest --strict-markers test_triage_router_smoke.py -m "not live_db" -v
 
   live-db-opt-in:
     needs: offline-smoke
