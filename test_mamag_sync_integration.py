@@ -17,6 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 import dashboard_hub
 from dashboard_hub import Base, CentralEncounterModel, app
@@ -34,24 +35,40 @@ from mamag_emergency_alert_service import (
 @pytest.fixture(scope="function")
 def test_db():
     """Create an isolated in-memory SQLite database for regional hub testing."""
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(bind=engine)
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-    yield TestingSessionLocal
-
-    Base.metadata.drop_all(bind=engine)
-    engine.dispose()
+    try:
+        yield TestingSessionLocal
+    finally:
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
 
 
 @pytest.fixture
 def client(test_db, monkeypatch):
     """FastAPI TestClient fixture wired to the isolated test database."""
+    engine = test_db.kw["bind"]
     monkeypatch.setattr(dashboard_hub, "SessionLocal", test_db)
-    with TestClient(app) as c:
-        yield c
-
-
+    monkeypatch.setattr(dashboard_hub, "engine", engine, raising=False)
+    get_db = getattr(dashboard_hub, "get_db", None)
+    if get_db is not None:
+        def _override_get_db():
+            db = test_db()
+            try:
+                yield db
+            finally:
+                db.close()
+        app.dependency_overrides[get_db] = _override_get_db
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()
 def test_env_normalization_and_bom_loading(tmp_path, monkeypatch):
     """Verify URL/phone normalization, BOM-safe utf-8-sig loading, and API key masking."""
     assert normalize_infobip_base_url("https://abc123.api.infobip.com///") == "abc123.api.infobip.com"
